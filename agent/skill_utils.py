@@ -307,7 +307,7 @@ def skill_matches_environment(frontmatter: Dict[str, Any]) -> bool:
 # ── Disabled skills ───────────────────────────────────────────────────────
 
 
-_RAW_CONFIG_CACHE: Dict[Tuple[str, int, int], Dict[str, Any]] = {}
+_RAW_CONFIG_CACHE: Dict[Tuple[str, int, int, int], Tuple[str, Dict[str, Any]]] = {}
 
 
 def _raw_config_cache_clear() -> None:
@@ -316,7 +316,7 @@ def _raw_config_cache_clear() -> None:
 
 
 def _load_raw_config() -> Dict[str, Any]:
-    """Read config.yaml with a shared mtime+size keyed cache.
+    """Read config.yaml with a shared metadata-keyed cache.
 
     This module intentionally avoids importing ``hermes_cli.config`` on the
     skill prompt/build path. A tiny local cache gives the same repeated-read
@@ -327,17 +327,30 @@ def _load_raw_config() -> Dict[str, Any]:
         return {}
     try:
         stat = config_path.stat()
-        cache_key = (str(config_path), stat.st_mtime_ns, stat.st_size)
+        cache_key = (
+            str(config_path),
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+            stat.st_size,
+        )
     except OSError:
         cache_key = None
+
+    try:
+        raw_text = config_path.read_text(encoding="utf-8")
+    except Exception as e:
+        logger.debug("Could not read skill config %s: %s", config_path, e)
+        return {}
 
     if cache_key is not None:
         cached = _RAW_CONFIG_CACHE.get(cache_key)
         if cached is not None:
-            return cached
+            cached_text, cached_parsed = cached
+            if cached_text == raw_text:
+                return cached_parsed
 
     try:
-        parsed = yaml_load(config_path.read_text(encoding="utf-8"))
+        parsed = yaml_load(raw_text)
     except Exception as e:
         logger.debug("Could not read skill config %s: %s", config_path, e)
         return {}
@@ -346,7 +359,7 @@ def _load_raw_config() -> Dict[str, Any]:
 
     if cache_key is not None:
         _RAW_CONFIG_CACHE.clear()
-        _RAW_CONFIG_CACHE[cache_key] = parsed
+        _RAW_CONFIG_CACHE[cache_key] = (raw_text, parsed)
     return parsed
 
 
@@ -398,13 +411,13 @@ def _normalize_string_set(values) -> Set[str]:
 
 # ── External skills directories ──────────────────────────────────────────
 
-# (config_path_str, mtime_ns) -> resolved external dirs list.  Keyed by
-# mtime_ns so a config.yaml edit mid-run is picked up automatically;
+# (config_path_str, mtime_ns, ctime_ns, size) -> resolved external dirs list.
+# Keyed by metadata so a config.yaml edit mid-run is picked up automatically;
 # otherwise every call would re-read + re-YAML-parse the 15KB config,
 # which becomes the dominant cost of ``hermes`` startup when ~120 skills
 # each trigger a category lookup during banner construction (10+ seconds
 # of pure waste).
-_EXTERNAL_DIRS_CACHE: Dict[Tuple[str, int], List[Path]] = {}
+_EXTERNAL_DIRS_CACHE: Dict[Tuple[str, int, int, int], Tuple[str, List[Path]]] = {}
 
 
 def _external_dirs_cache_clear() -> None:
@@ -420,7 +433,7 @@ def get_external_skills_dirs() -> List[Path]:
     path.  Only directories that actually exist are returned.  Duplicates and
     paths that resolve to the local ``~/.hermes/skills/`` are silently skipped.
 
-    Cached in-process, keyed on ``config.yaml`` mtime — the function is
+    Cached in-process, keyed on ``config.yaml`` metadata — the function is
     called once per skill during banner / tool-registry scans, and YAML
     parsing a non-trivial config dominates ``hermes`` cold-start time
     when the cache is absent.
@@ -429,19 +442,33 @@ def get_external_skills_dirs() -> List[Path]:
     if not config_path.exists():
         return []
 
-    # Cache key: (absolute path, mtime_ns).  stat() is ~2us vs ~85ms for
-    # the full YAML parse, so the fast path is nearly free.
+    # Cache key: (absolute path, mtime_ns, ctime_ns, size).  stat() is
+    # ~2us vs ~85ms for the full YAML parse, so the fast path is nearly
+    # free. The cached raw text check prevents stale reads on filesystems
+    # where rapid same-size edits can reuse the same metadata tick.
     try:
         stat = config_path.stat()
-        cache_key: Tuple[str, int] = (str(config_path), stat.st_mtime_ns)
+        cache_key: Tuple[str, int, int, int] = (
+            str(config_path),
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+            stat.st_size,
+        )
     except OSError:
         cache_key = None  # type: ignore[assignment]
 
+    raw_text_for_cache = None
     if cache_key is not None:
         cached = _EXTERNAL_DIRS_CACHE.get(cache_key)
-        if cached is not None:
-            # Return a copy so callers can't mutate the cached list.
-            return list(cached)
+        try:
+            raw_text_for_cache = config_path.read_text(encoding="utf-8")
+        except OSError:
+            raw_text_for_cache = None
+        if cached is not None and raw_text_for_cache is not None:
+            cached_text, cached_dirs = cached
+            if cached_text == raw_text_for_cache:
+                # Return a copy so callers can't mutate the cached list.
+                return list(cached_dirs)
 
     parsed = _load_raw_config()
     if not parsed:
@@ -455,7 +482,7 @@ def get_external_skills_dirs() -> List[Path]:
     if not raw_dirs:
         result: List[Path] = []
         if cache_key is not None:
-            _EXTERNAL_DIRS_CACHE[cache_key] = list(result)
+            _EXTERNAL_DIRS_CACHE[cache_key] = (raw_text_for_cache or "", list(result))
         return result
     if isinstance(raw_dirs, str):
         raw_dirs = [raw_dirs]
@@ -492,7 +519,7 @@ def get_external_skills_dirs() -> List[Path]:
             logger.debug("External skills dir does not exist, skipping: %s", p)
 
     if cache_key is not None:
-        _EXTERNAL_DIRS_CACHE[cache_key] = list(result)
+        _EXTERNAL_DIRS_CACHE[cache_key] = (raw_text_for_cache or "", list(result))
     return result
 
 
