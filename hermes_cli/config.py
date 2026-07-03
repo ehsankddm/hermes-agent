@@ -1176,7 +1176,20 @@ DEFAULT_CONFIG = {
     "web": {
         "backend": "",           # shared fallback — applies to both search and extract
         "search_backend": "",    # per-capability override for web_search (e.g. "searxng")
-        "extract_backend": "",   # per-capability override for web_extract (e.g. "native")
+        "extract_backend": "",   # per-capability override for web_extract (e.g. "browser-use-local")
+        "browser_use_local": {
+            "provider": "auto",          # auto | browser-use | openai
+            "model": "gpt-5.4-mini",     # default OpenAI model for Browser Use local extraction
+            "package": "browser-use==0.13.1",  # uvx --from package spec; isolated from Hermes deps
+            "uvx_command": "uvx",
+            "env_path": "",              # optional extra .env to load before ~/.hermes/.env
+            "timeout_seconds": 120,
+            "step_timeout": 60,
+            "llm_timeout": 60,
+            "max_steps": 12,
+            "max_failures": 3,
+            "use_vision": "auto",
+        },
         "extract_char_limit": 15000,  # per-page char budget for web_extract; larger pages truncate + store full text in cache/web
     },
 

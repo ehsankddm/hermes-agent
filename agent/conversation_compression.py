@@ -361,6 +361,8 @@ def replay_compression_warning(agent: Any) -> None:
     warning.
     """
     msg = getattr(agent, "_compression_warning", None)
+    if str(getattr(agent, "platform", "") or "").lower() == "email":
+        return
     if msg and agent.status_callback:
         try:
             agent.status_callback("lifecycle", msg)

@@ -666,6 +666,27 @@ async def test_shutdown_notifications_use_cached_live_thread_source_when_origin_
 
 
 @pytest.mark.asyncio
+async def test_shutdown_notifications_suppress_email_active_sessions_and_home_channel():
+    runner, _adapter = make_restart_runner()
+    email_adapter = MagicMock()
+    email_adapter.send = AsyncMock(return_value=SendResult(success=True, message_id="email-shutdown"))
+    runner.adapters[Platform.EMAIL] = email_adapter
+    email_cfg = gateway_run.PlatformConfig(enabled=True, token="***")
+    email_cfg.home_channel = HomeChannel(platform=Platform.EMAIL, chat_id="user@example.com", name="Email home")
+    runner.config.platforms[Platform.EMAIL] = email_cfg
+
+    source = make_restart_source(chat_id="user@example.com")
+    source.platform = Platform.EMAIL
+    session_key = build_session_key(source)
+    runner._running_agents[session_key] = object()
+    runner.session_store._entries[session_key] = MagicMock(origin=source)
+
+    await runner._notify_active_sessions_of_shutdown()
+
+    email_adapter.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_restart_shutdown_notification_anchors_telegram_dm_topic():
     runner, adapter = make_restart_runner()
     runner._restart_requested = True

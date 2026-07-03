@@ -472,6 +472,19 @@ def test_replay_without_callback_is_noop():
     agent._replay_compression_warning()
 
 
+def test_replay_suppresses_email_platform_lifecycle_notice():
+    """Email threads should not receive compression lifecycle notices as replies."""
+    agent = _make_agent()
+    agent.platform = "email"
+    agent._compression_warning = "Codex gpt-5.5 caps context at 272K"
+    callback_events = []
+    agent.status_callback = lambda ev, msg: callback_events.append((ev, msg))
+
+    agent._replay_compression_warning()
+
+    assert callback_events == []
+
+
 @patch("agent.model_metadata.get_model_context_length", return_value=80_000)
 @patch("agent.auxiliary_client.get_text_auxiliary_client")
 def test_run_conversation_clears_warning_after_replay(mock_get_client, mock_ctx_len):

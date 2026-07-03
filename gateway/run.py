@@ -5491,6 +5491,9 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
 
             try:
                 platform = Platform(platform_str)
+                if platform == Platform.EMAIL:
+                    logger.info("Shutdown notification suppressed for email platform")
+                    continue
                 adapter = self.adapters.get(platform)
                 if not adapter:
                     continue
@@ -5580,6 +5583,9 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
         # ``RuntimeError: dictionary changed size during iteration`` —
         # observed in a user report during gateway shutdown.
         for platform, adapter in list(self.adapters.items()):
+            if platform == Platform.EMAIL:
+                logger.info("Home-channel shutdown notification suppressed for email platform")
+                continue
             home = self.config.get_home_channel(platform)
             if not home or not home.chat_id:
                 continue
@@ -17225,6 +17231,8 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
                     else:
                         _stream_consumer.on_commentary(text)
                     return
+                if source.platform == Platform.EMAIL:
+                    return
                 if already_streamed or not _status_adapter or not str(text or "").strip():
                     return
                 safe_schedule_threadsafe(
@@ -17474,6 +17482,9 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
 
             def _deliver_bg_review_message(message: str) -> None:
                 if not _status_adapter or not _run_still_current():
+                    return
+                if source.platform == Platform.EMAIL:
+                    logger.info("Background review notification suppressed for email platform")
                     return
                 safe_schedule_threadsafe(
                     _status_adapter.send(
